@@ -59,3 +59,39 @@ private tailrec fun binarySearch(
             }
         }
     }
+
+/**
+ * B-Tree에서 키를 탐색한다.
+ *
+ * 루트 노드부터 시작하여 리프 노드까지 하향 탐색하며 키를 찾는다.
+ * B-Tree의 모든 연산(insert, delete)의 기초가 되는 핵심 함수다.
+ *
+ * 시간 복잡도: O(h × log t), h = 트리 높이, t = 차수
+ *
+ * @param nodeManager 노드 저장소
+ * @param key 찾을 키
+ * @return 키를 찾으면 해당 키, 없으면 null
+ */
+fun search(
+    nodeManager: NodeManager,
+    key: Int,
+): Int? {
+    val root = nodeManager.getRoot() ?: return null
+
+    tailrec fun searchWithNode(node: BTreeNode): Int? {
+        val (index, found) = findKeyIndex(node, key)
+        if (found) {
+            return node.keys[index]
+        }
+
+        if (node.isLeaf) {
+            return null
+        }
+
+        val childIndex = node.children[index]
+        val childNode = nodeManager.readNode(childIndex) ?: return null
+        return searchWithNode(childNode)
+    }
+
+    return searchWithNode(root)
+}
