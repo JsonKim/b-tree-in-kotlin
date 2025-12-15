@@ -120,8 +120,10 @@ class BTreeTest {
             assertEquals(true, found)
         }
 
+        private val config = BTreeConfig.DEFAULT
+
         private fun createNodeWithKeys(vararg keys: Int): BTreeNode {
-            val keysArray = IntArray(MAX_KEYS)
+            val keysArray = IntArray(config.maxKeys)
             keys.forEachIndexed { index, key -> keysArray[index] = key }
 
             return BTreeNode(
@@ -129,7 +131,7 @@ class BTreeTest {
                 isLeaf = true,
                 keyCount = keys.size,
                 keys = keysArray,
-                children = IntArray(MAX_CHILDREN),
+                children = IntArray(config.maxChildren),
             )
         }
     }

@@ -6,32 +6,45 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class BTreeNodeTest {
+    private val config = BTreeConfig.DEFAULT
+
     private fun createNode(
         id: Int = 1,
         isLeaf: Boolean = true,
         keyCount: Int = 0,
-        keys: IntArray = IntArray(MAX_KEYS),
-        children: IntArray = IntArray(MAX_CHILDREN),
+        keys: IntArray = IntArray(config.maxKeys),
+        children: IntArray = IntArray(config.maxChildren),
     ): BTreeNode = BTreeNode(id, isLeaf, keyCount, keys, children)
 
     @Test
-    fun `DEGREE는 4이다`() {
-        assertEquals(4, DEGREE)
+    fun `기본 설정의 degree는 4이다`() {
+        assertEquals(4, config.degree)
     }
 
     @Test
-    fun `MAX_KEYS는 2t-1 = 7이다`() {
-        assertEquals(7, MAX_KEYS)
+    fun `maxKeys는 2t-1 공식으로 계산된다`() {
+        assertEquals(2 * config.degree - 1, config.maxKeys)
+        assertEquals(7, config.maxKeys)
     }
 
     @Test
-    fun `MIN_KEYS는 t-1 = 3이다`() {
-        assertEquals(3, MIN_KEYS)
+    fun `minKeys는 t-1 공식으로 계산된다`() {
+        assertEquals(config.degree - 1, config.minKeys)
+        assertEquals(3, config.minKeys)
     }
 
     @Test
-    fun `MAX_CHILDREN은 2t = 8이다`() {
-        assertEquals(8, MAX_CHILDREN)
+    fun `maxChildren은 2t 공식으로 계산된다`() {
+        assertEquals(2 * config.degree, config.maxChildren)
+        assertEquals(8, config.maxChildren)
+    }
+
+    @Test
+    fun `degree가 다른 설정을 생성할 수 있다`() {
+        val customConfig = BTreeConfig(degree = 3)
+        assertEquals(5, customConfig.maxKeys)
+        assertEquals(2, customConfig.minKeys)
+        assertEquals(6, customConfig.maxChildren)
     }
 
     @Test
@@ -56,20 +69,20 @@ class BTreeNodeTest {
     }
 
     @Test
-    fun `BTreeNode의 keys 배열은 MAX_KEYS 크기를 갖는다`() {
+    fun `BTreeNode의 keys 배열은 maxKeys 크기를 갖는다`() {
         val node = createNode()
-        assertEquals(MAX_KEYS, node.keys.size)
+        assertEquals(config.maxKeys, node.keys.size)
     }
 
     @Test
-    fun `BTreeNode의 children 배열은 MAX_CHILDREN 크기를 갖는다`() {
+    fun `BTreeNode의 children 배열은 maxChildren 크기를 갖는다`() {
         val node = createNode(isLeaf = false)
-        assertEquals(MAX_CHILDREN, node.children.size)
+        assertEquals(config.maxChildren, node.children.size)
     }
 
     @Test
     fun `BTreeNode는 keys를 저장한다`() {
-        val keys = IntArray(MAX_KEYS)
+        val keys = IntArray(config.maxKeys)
         keys[0] = 10
         keys[1] = 20
         keys[2] = 30
@@ -83,7 +96,7 @@ class BTreeNodeTest {
 
     @Test
     fun `BTreeNode는 children id를 저장한다`() {
-        val children = IntArray(MAX_CHILDREN)
+        val children = IntArray(config.maxChildren)
         children[0] = 2
         children[1] = 3
         children[2] = 4

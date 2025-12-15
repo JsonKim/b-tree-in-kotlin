@@ -10,6 +10,7 @@ import kotlin.test.assertTrue
 
 class InMemoryNodeManagerTest {
     private lateinit var manager: InMemoryNodeManager
+    private val config = BTreeConfig.DEFAULT
 
     @BeforeEach
     fun setUp() {
@@ -85,7 +86,7 @@ class InMemoryNodeManagerTest {
     fun `writeNode는 기존 노드를 업데이트한다`() {
         val original = manager.allocateNode(isLeaf = true)
 
-        val updatedKeys = IntArray(MAX_KEYS)
+        val updatedKeys = IntArray(config.maxKeys)
         updatedKeys[0] = 10
         updatedKeys[1] = 20
         val updated = original.copy(keyCount = 2, keys = updatedKeys)
@@ -144,7 +145,7 @@ class InMemoryNodeManagerTest {
         val root = manager.allocateNode(isLeaf = true)
         manager.setRoot(root)
 
-        val updatedKeys = IntArray(MAX_KEYS)
+        val updatedKeys = IntArray(config.maxKeys)
         updatedKeys[0] = 100
         val updated = root.copy(keyCount = 1, keys = updatedKeys)
         manager.writeNode(updated)
