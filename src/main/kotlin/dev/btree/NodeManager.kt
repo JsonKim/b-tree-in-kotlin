@@ -9,6 +9,11 @@ package dev.btree
  */
 interface NodeManager {
     /**
+     * B-Tree 설정 정보
+     */
+    val config: BTreeConfig
+
+    /**
      * 새로운 노드를 할당한다.
      *
      * @param isLeaf 리프 노드 여부

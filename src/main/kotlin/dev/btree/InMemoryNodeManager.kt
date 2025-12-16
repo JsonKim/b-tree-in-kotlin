@@ -9,7 +9,7 @@ package dev.btree
  * @property config B-Tree 설정. 기본값은 [BTreeConfig.DEFAULT].
  */
 class InMemoryNodeManager(
-    val config: BTreeConfig = BTreeConfig.DEFAULT,
+    override val config: BTreeConfig = BTreeConfig.DEFAULT,
 ) : NodeManager {
     private val nodes = mutableMapOf<Int, BTreeNode>()
     private var nextId = 0
