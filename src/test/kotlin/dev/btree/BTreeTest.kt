@@ -13,6 +13,156 @@ annotation class BTreeNodeDsl
 
 @DisplayName("BTree")
 class BTreeTest {
+    private val config = BTreeConfig.DEFAULT
+
+    // === 공통 DSL 기반 노드 빌더 ===
+
+    @BTreeNodeDsl
+    inner class NodeBuilder(
+        private val nodeManager: InMemoryNodeManager,
+        private val isLeaf: Boolean,
+    ) {
+        private var keys: List<Int> = emptyList()
+        private var children: List<BTreeNode> = emptyList()
+
+        /**
+         * 노드의 키를 설정한다.
+         *
+         * 사용 예:
+         * ```
+         * keys(10, 20, 30)  // 3개의 키를 가진 노드
+         * keys()             // 빈 노드 (keyCount = 0)
+         * ```
+         */
+        fun keys(vararg values: Int) {
+            this.keys = values.toList()
+        }
+
+        /**
+         * 내부 노드의 자식들을 설정한다.
+         *
+         * 사용 예:
+         * ```
+         * children(leftChild, rightChild)
+         * ```
+         */
+        fun children(vararg nodes: BTreeNode) {
+            require(!isLeaf) { "리프 노드는 자식을 가질 수 없습니다" }
+            this.children = nodes.toList()
+        }
+
+        internal fun build(): BTreeNode {
+            require(keys.size <= config.maxKeys) {
+                "키 개수(${keys.size})가 최대치(${config.maxKeys})를 초과합니다"
+            }
+            if (!isLeaf && keys.isNotEmpty()) {
+                require(children.size == keys.size + 1) {
+                    "내부 노드의 자식 수(${children.size})는 키 수(${keys.size}) + 1이어야 합니다"
+                }
+            }
+
+            val node = nodeManager.allocateNode(isLeaf)
+            val keysArray = keys.toIntArray().copyOf(config.maxKeys)
+            val childrenArray =
+                if (isLeaf) {
+                    IntArray(config.maxChildren)
+                } else {
+                    children.map { it.id }.toIntArray().copyOf(config.maxChildren)
+                }
+
+            val updatedNode =
+                node.copy(
+                    keyCount = keys.size,
+                    keys = keysArray,
+                    children = childrenArray,
+                )
+            nodeManager.updateNode(updatedNode)
+            return updatedNode
+        }
+    }
+
+    /**
+     * 리프 노드를 생성한다.
+     *
+     * 사용 예:
+     * ```
+     * // 키가 3개인 리프 노드
+     * val node = leaf(nodeManager) {
+     *     keys(10, 20, 30)
+     * }
+     * ```
+     */
+    private fun leaf(
+        nodeManager: InMemoryNodeManager,
+        block: NodeBuilder.() -> Unit,
+    ): BTreeNode {
+        val builder = NodeBuilder(nodeManager, isLeaf = true)
+        builder.block()
+        return builder.build()
+    }
+
+    /**
+     * 내부 노드를 생성한다.
+     *
+     * 사용 예:
+     * ```
+     * // 2층 트리:
+     * //        [30]
+     * //       /    \
+     * //   [10,20]  [40,50]
+     *
+     * val left = leaf(nodeManager) { keys(10, 20) }
+     * val right = leaf(nodeManager) { keys(40, 50) }
+     * val root = internal(nodeManager) {
+     *     keys(30)
+     *     children(left, right)
+     * }
+     * ```
+     */
+    private fun internal(
+        nodeManager: InMemoryNodeManager,
+        block: NodeBuilder.() -> Unit,
+    ): BTreeNode {
+        val builder = NodeBuilder(nodeManager, isLeaf = false)
+        builder.block()
+        return builder.build()
+    }
+
+    /**
+     * 가득 찬 리프 노드를 생성한다.
+     * 키 개수가 maxKeys와 일치하는지 검증한다.
+     */
+    private fun fullLeaf(
+        nodeManager: InMemoryNodeManager,
+        vararg keys: Int,
+    ): BTreeNode {
+        require(keys.size == config.maxKeys) {
+            "가득 찬 리프는 ${config.maxKeys}개의 키가 필요합니다 (제공됨: ${keys.size})"
+        }
+        return leaf(nodeManager) { keys(*keys) }
+    }
+
+    /**
+     * 가득 찬 내부 노드를 생성한다.
+     * 키 개수가 maxKeys, 자식 개수가 maxChildren과 일치하는지 검증한다.
+     */
+    private fun fullInternal(
+        nodeManager: InMemoryNodeManager,
+        nodeKeys: IntArray,
+        nodeChildren: List<BTreeNode>,
+    ): BTreeNode {
+        require(nodeKeys.size == config.maxKeys) {
+            "가득 찬 내부 노드는 ${config.maxKeys}개의 키가 필요합니다"
+        }
+        require(nodeChildren.size == config.maxChildren) {
+            "가득 찬 내부 노드는 ${config.maxChildren}개의 자식이 필요합니다"
+        }
+        return internal(nodeManager) {
+            keys(*nodeKeys)
+            children(*nodeChildren.toTypedArray())
+        }
+    }
+
     @Nested
     @DisplayName("findKeyIndex")
     inner class FindKeyIndexTest {
@@ -294,7 +444,6 @@ class BTreeTest {
     @Nested
     @DisplayName("splitChild")
     inner class SplitChildTest {
-        private val config = BTreeConfig.DEFAULT
         private lateinit var nodeManager: InMemoryNodeManager
 
         @BeforeEach
@@ -720,141 +869,18 @@ class BTreeTest {
             }
         }
 
-        // === DSL 기반 노드 빌더 ===
+        // === DSL 래퍼 함수 ===
 
-        @BTreeNodeDsl
-        inner class NodeBuilder(
-            private val isLeaf: Boolean,
-        ) {
-            private var keys: List<Int> = emptyList()
-            private var children: List<BTreeNode> = emptyList()
+        private fun leaf(block: NodeBuilder.() -> Unit) = this@BTreeTest.leaf(nodeManager, block)
 
-            /**
-             * 노드의 키를 설정한다.
-             *
-             * 사용 예:
-             * ```
-             * keys(10, 20, 30)  // 3개의 키를 가진 노드
-             * keys()             // 빈 노드 (keyCount = 0)
-             * ```
-             */
-            fun keys(vararg values: Int) {
-                this.keys = values.toList()
-            }
+        private fun internal(block: NodeBuilder.() -> Unit) = this@BTreeTest.internal(nodeManager, block)
 
-            /**
-             * 내부 노드의 자식들을 설정한다.
-             *
-             * 사용 예:
-             * ```
-             * children(leftChild, rightChild)
-             * ```
-             */
-            fun children(vararg nodes: BTreeNode) {
-                require(!isLeaf) { "리프 노드는 자식을 가질 수 없습니다" }
-                this.children = nodes.toList()
-            }
+        private fun fullLeaf(vararg keys: Int) = this@BTreeTest.fullLeaf(nodeManager, *keys)
 
-            internal fun build(): BTreeNode {
-                require(keys.size <= config.maxKeys) {
-                    "키 개수(${keys.size})가 최대치(${config.maxKeys})를 초과합니다"
-                }
-                if (!isLeaf && keys.isNotEmpty()) {
-                    require(children.size == keys.size + 1) {
-                        "내부 노드의 자식 수(${children.size})는 키 수(${keys.size}) + 1이어야 합니다"
-                    }
-                }
-
-                val node = nodeManager.allocateNode(isLeaf)
-                val keysArray = keys.toIntArray().copyOf(config.maxKeys)
-                val childrenArray =
-                    if (isLeaf) {
-                        IntArray(config.maxChildren)
-                    } else {
-                        children.map { it.id }.toIntArray().copyOf(config.maxChildren)
-                    }
-
-                val updatedNode =
-                    node.copy(
-                        keyCount = keys.size,
-                        keys = keysArray,
-                        children = childrenArray,
-                    )
-                nodeManager.updateNode(updatedNode)
-                return updatedNode
-            }
-        }
-
-        /**
-         * 리프 노드를 생성한다.
-         *
-         * 사용 예:
-         * ```
-         * // 키가 3개인 리프 노드
-         * val node = leaf {
-         *     keys(10, 20, 30)
-         * }
-         * ```
-         */
-        private fun leaf(block: NodeBuilder.() -> Unit): BTreeNode {
-            val builder = NodeBuilder(isLeaf = true)
-            builder.block()
-            return builder.build()
-        }
-
-        /**
-         * 내부 노드를 생성한다.
-         *
-         * 사용 예:
-         * ```
-         * // 2층 트리:
-         * //        [30]
-         * //       /    \
-         * //   [10,20]  [40,50]
-         *
-         * val left = leaf { keys(10, 20) }
-         * val right = leaf { keys(40, 50) }
-         * val root = internal {
-         *     keys(30)
-         *     children(left, right)
-         * }
-         * ```
-         */
-        private fun internal(block: NodeBuilder.() -> Unit): BTreeNode {
-            val builder = NodeBuilder(isLeaf = false)
-            builder.block()
-            return builder.build()
-        }
-
-        /**
-         * 가득 찬 리프 노드를 생성한다.
-         * 키 개수가 maxKeys와 일치하는지 검증한다.
-         */
-        private fun fullLeaf(vararg keys: Int): BTreeNode {
-            require(keys.size == config.maxKeys) {
-                "가득 찬 리프는 ${config.maxKeys}개의 키가 필요합니다 (제공됨: ${keys.size})"
-            }
-            return leaf { keys(*keys) }
-        }
-
-        /**
-         * 가득 찬 내부 노드를 생성한다.
-         * 키 개수가 maxKeys, 자식 개수가 maxChildren과 일치하는지 검증한다.
-         */
         private fun fullInternal(
             nodeKeys: IntArray,
             nodeChildren: List<BTreeNode>,
-        ): BTreeNode {
-            require(nodeKeys.size == config.maxKeys) {
-                "가득 찬 내부 노드는 ${config.maxKeys}개의 키가 필요합니다"
-            }
-            require(nodeChildren.size == config.maxChildren) {
-                "가득 찬 내부 노드는 ${config.maxChildren}개의 자식이 필요합니다"
-            }
-            return internal {
-                keys(*nodeKeys)
-                children(*nodeChildren.toTypedArray())
-            }
-        }
+        ) = this@BTreeTest.fullInternal(nodeManager, nodeKeys, nodeChildren)
     }
+
 }
