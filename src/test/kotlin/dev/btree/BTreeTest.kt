@@ -124,19 +124,15 @@ class BTreeTest {
 
         private val config = BTreeConfig.DEFAULT
 
-        private fun createNodeWithKeys(vararg keys: Int): BTreeNode {
-            val keysArray = IntArray(config.maxKeys)
-            keys.forEachIndexed { index, key -> keysArray[index] = key }
-
-            return BTreeNode(
+        private fun createNodeWithKeys(vararg keys: Int): BTreeNode =
+BTreeNode(
                 id = 0,
                 isLeaf = true,
                 keyCount = keys.size,
-                keys = keysArray,
+                keys = keys.copyOf(config.maxKeys),
                 children = IntArray(config.maxChildren),
             )
-        }
-    }
+            }
 
     @Nested
     @DisplayName("search")
@@ -270,9 +266,7 @@ class BTreeTest {
 
         private fun createLeafWithKeys(vararg keys: Int): BTreeNode {
             val node = nodeManager.allocateNode(isLeaf = true)
-            val keysArray = node.keys.copyOf()
-            keys.forEachIndexed { index, key -> keysArray[index] = key }
-            val updatedNode = node.copy(keyCount = keys.size, keys = keysArray)
+                        val updatedNode = node.copy(keyCount = keys.size, keys = keys.copyOf(node.keys.size))
             nodeManager.updateNode(updatedNode)
             return updatedNode
         }
@@ -282,11 +276,12 @@ class BTreeTest {
             children: List<BTreeNode>,
         ): BTreeNode {
             val node = nodeManager.allocateNode(isLeaf = false)
-            val keysArray = node.keys.copyOf()
-            keys.forEachIndexed { index, key -> keysArray[index] = key }
-            val childrenArray = node.children.copyOf()
-            children.forEachIndexed { index, child -> childrenArray[index] = child.id }
-            val updatedNode = node.copy(keyCount = keys.size, keys = keysArray, children = childrenArray)
+                        val updatedNode =
+node.copy(
+keyCount = keys.size,
+keys = keys.copyOf(node.keys.size),
+children = children.map { it.id }.toIntArray().copyOf(node.children.size),
+)
             nodeManager.updateNode(updatedNode)
             return updatedNode
         }
