@@ -76,10 +76,9 @@ fun search(
     nodeManager: NodeManager,
     key: Int,
 ): Int? {
-    val root = nodeManager.getRoot() ?: return null
-
     tailrec fun searchWithNode(node: BTreeNode): Int? {
         val (index, found) = findKeyIndex(node, key)
+
         if (found) {
             return node.keys[index]
         }
@@ -93,5 +92,6 @@ fun search(
         return searchWithNode(childNode)
     }
 
+    val root = nodeManager.getRoot() ?: return null
     return searchWithNode(root)
 }
