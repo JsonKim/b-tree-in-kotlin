@@ -83,20 +83,38 @@ class InMemoryNodeManagerTest {
     }
 
     @Test
-    fun `writeNode는 기존 노드를 업데이트한다`() {
+    fun `updateNode는 기존 노드를 업데이트한다`() {
         val original = manager.allocateNode(isLeaf = true)
 
         val updatedKeys = IntArray(config.maxKeys)
         updatedKeys[0] = 10
         updatedKeys[1] = 20
         val updated = original.copy(keyCount = 2, keys = updatedKeys)
-        manager.writeNode(updated)
+        manager.updateNode(updated)
 
         val read = manager.readNode(original.id)
         assertNotNull(read)
         assertEquals(2, read.keyCount)
         assertEquals(10, read.keys[0])
         assertEquals(20, read.keys[1])
+    }
+
+    @Test
+    fun `updateNode는 존재하지 않는 노드에 대해 예외를 발생시킨다`() {
+        val nonExistentNode =
+            BTreeNode(
+                id = 999,
+                isLeaf = true,
+                keyCount = 0,
+                keys = IntArray(config.maxKeys),
+                children = IntArray(config.maxChildren),
+            )
+
+        val exception =
+            org.junit.jupiter.api.assertThrows<IllegalArgumentException> {
+                manager.updateNode(nonExistentNode)
+            }
+        assertEquals("Node 999 does not exist", exception.message)
     }
 
     @Test
@@ -148,7 +166,7 @@ class InMemoryNodeManagerTest {
         val updatedKeys = IntArray(config.maxKeys)
         updatedKeys[0] = 100
         val updated = root.copy(keyCount = 1, keys = updatedKeys)
-        manager.writeNode(updated)
+        manager.updateNode(updated)
 
         val retrievedRoot = manager.getRoot()
         assertNotNull(retrievedRoot)

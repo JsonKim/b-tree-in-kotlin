@@ -25,12 +25,13 @@ interface NodeManager {
     fun readNode(id: Int): BTreeNode?
 
     /**
-     * 노드를 저장한다.
-     * 기존 노드가 있으면 업데이트, 없으면 새로 저장합니다.
+     * 기존 노드를 업데이트한다.
+     * 존재하지 않는 노드는 업데이트할 수 없다.
      *
-     * @param node 저장할 노드
+     * @param node 업데이트할 노드 (allocateNode로 생성된 노드여야 함)
+     * @throws IllegalArgumentException 노드가 존재하지 않는 경우
      */
-    fun writeNode(node: BTreeNode)
+    fun updateNode(node: BTreeNode)
 
     /**
      * 노드를 삭제한다.

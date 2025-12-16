@@ -273,7 +273,7 @@ class BTreeTest {
             val keysArray = node.keys.copyOf()
             keys.forEachIndexed { index, key -> keysArray[index] = key }
             val updatedNode = node.copy(keyCount = keys.size, keys = keysArray)
-            nodeManager.writeNode(updatedNode)
+            nodeManager.updateNode(updatedNode)
             return updatedNode
         }
 
@@ -287,7 +287,7 @@ class BTreeTest {
             val childrenArray = node.children.copyOf()
             children.forEachIndexed { index, child -> childrenArray[index] = child.id }
             val updatedNode = node.copy(keyCount = keys.size, keys = keysArray, children = childrenArray)
-            nodeManager.writeNode(updatedNode)
+            nodeManager.updateNode(updatedNode)
             return updatedNode
         }
     }

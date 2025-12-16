@@ -30,7 +30,8 @@ class InMemoryNodeManager(
 
     override fun readNode(id: Int): BTreeNode? = nodes[id]
 
-    override fun writeNode(node: BTreeNode) {
+    override fun updateNode(node: BTreeNode) {
+        require(nodes.containsKey(node.id)) { "Node ${node.id} does not exist" }
         nodes[node.id] = node
     }
 
