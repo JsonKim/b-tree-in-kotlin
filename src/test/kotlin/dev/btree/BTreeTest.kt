@@ -883,4 +883,271 @@ class BTreeTest {
         ) = this@BTreeTest.fullInternal(nodeManager, nodeKeys, nodeChildren)
     }
 
+    @Nested
+    @DisplayName("insertNonFull")
+    inner class InsertNonFullTest {
+        private lateinit var nodeManager: InMemoryNodeManager
+
+        @BeforeEach
+        fun setUp() {
+            nodeManager = InMemoryNodeManager(config)
+        }
+
+        // === 리프 노드 삽입 테스트 ===
+
+        @Test
+        fun `빈 리프 노드에 키를 삽입하면 keyCount가 1이 된다`() {
+            // Given: 빈 리프 노드
+            val emptyLeaf = leaf { keys() }
+
+            // When: 키 삽입
+            val result = insertNonFull(nodeManager, emptyLeaf, 10)
+
+            // Then: keyCount가 1이 되고, 키가 올바르게 저장됨
+            assertEquals(1, result.keyCount)
+            assertEquals(10, result.keys[0])
+        }
+
+        @Test
+        fun `단일 키가 있는 리프에 더 작은 키를 삽입하면 앞에 위치한다`() {
+            // Given: 키 20이 있는 리프 노드
+            val leaf = leaf { keys(20) }
+
+            // When: 더 작은 키 10 삽입
+            val result = insertNonFull(nodeManager, leaf, 10)
+
+            // Then: 10이 앞에, 20이 뒤에 위치
+            assertEquals(2, result.keyCount)
+            assertEquals(10, result.keys[0])
+            assertEquals(20, result.keys[1])
+        }
+
+        @Test
+        fun `단일 키가 있는 리프에 더 큰 키를 삽입하면 뒤에 위치한다`() {
+            // Given: 키 20이 있는 리프 노드
+            val leaf = leaf { keys(20) }
+
+            // When: 더 큰 키 30 삽입
+            val result = insertNonFull(nodeManager, leaf, 30)
+
+            // Then: 20이 앞에, 30이 뒤에 위치
+            assertEquals(2, result.keyCount)
+            assertEquals(20, result.keys[0])
+            assertEquals(30, result.keys[1])
+        }
+
+        @Test
+        fun `여러 키가 있는 리프의 중간에 키를 삽입하면 정렬 상태를 유지한다`() {
+            // Given: 키 10, 30, 50이 있는 리프 노드
+            val leaf = leaf { keys(10, 30, 50) }
+
+            // When: 중간 값 25 삽입
+            val result = insertNonFull(nodeManager, leaf, 25)
+
+            // Then: 키가 정렬된 상태로 유지됨
+            assertEquals(4, result.keyCount)
+            assertEquals(10, result.keys[0])
+            assertEquals(25, result.keys[1])
+            assertEquals(30, result.keys[2])
+            assertEquals(50, result.keys[3])
+        }
+
+        @Test
+        fun `리프에 키 삽입 후 노드가 NodeManager에 저장된다`() {
+            // Given: 리프 노드
+            val leaf = leaf { keys(10, 30) }
+
+            // When: 키 20 삽입
+            insertNonFull(nodeManager, leaf, 20)
+
+            // Then: NodeManager에서 읽은 노드도 업데이트됨
+            val storedNode = nodeManager.readNode(leaf.id)!!
+            assertEquals(3, storedNode.keyCount)
+            assertEquals(10, storedNode.keys[0])
+            assertEquals(20, storedNode.keys[1])
+            assertEquals(30, storedNode.keys[2])
+        }
+
+        // === 내부 노드 삽입 테스트 (재귀) ===
+
+        @Test
+        fun `2층 트리에서 왼쪽 자식 범위의 키를 삽입하면 왼쪽 리프에 삽입된다`() {
+            // Given: 2층 트리
+            //        [50]
+            //       /    \
+            //   [10,20]  [60,70]
+            val leftChild = leaf { keys(10, 20) }
+            val rightChild = leaf { keys(60, 70) }
+            val root =
+                internal {
+                    keys(50)
+                    children(leftChild, rightChild)
+                }
+
+            // When: 50보다 작은 키 30 삽입
+            insertNonFull(nodeManager, root, 30)
+
+            // Then: 왼쪽 자식에 삽입됨
+            val updatedLeftChild = nodeManager.readNode(leftChild.id)!!
+            assertEquals(3, updatedLeftChild.keyCount)
+            assertEquals(30, updatedLeftChild.keys[2])
+        }
+
+        @Test
+        fun `2층 트리에서 오른쪽 자식 범위의 키를 삽입하면 오른쪽 리프에 삽입된다`() {
+            // Given: 2층 트리
+            //        [50]
+            //       /    \
+            //   [10,20]  [60,70]
+            val leftChild = leaf { keys(10, 20) }
+            val rightChild = leaf { keys(60, 70) }
+            val root =
+                internal {
+                    keys(50)
+                    children(leftChild, rightChild)
+                }
+
+            // When: 50보다 큰 키 65 삽입
+            insertNonFull(nodeManager, root, 65)
+
+            // Then: 오른쪽 자식에 삽입됨
+            val updatedRightChild = nodeManager.readNode(rightChild.id)!!
+            assertEquals(3, updatedRightChild.keyCount)
+            assertEquals(60, updatedRightChild.keys[0])
+            assertEquals(65, updatedRightChild.keys[1])
+            assertEquals(70, updatedRightChild.keys[2])
+        }
+
+        @Test
+        fun `3층 트리에서 올바른 리프까지 도달하여 삽입한다`() {
+            // Given: 3층 트리
+            //              [50]
+            //            /      \
+            //        [20]        [70]
+            //       /    \      /    \
+            //    [10]  [30]  [60]   [80]
+            val gc1 = leaf { keys(10) }
+            val gc2 = leaf { keys(30) }
+            val gc3 = leaf { keys(60) }
+            val gc4 = leaf { keys(80) }
+            val leftInternal =
+                internal {
+                    keys(20)
+                    children(gc1, gc2)
+                }
+            val rightInternal =
+                internal {
+                    keys(70)
+                    children(gc3, gc4)
+                }
+            val root =
+                internal {
+                    keys(50)
+                    children(leftInternal, rightInternal)
+                }
+
+            // When: 키 35 삽입 (gc2에 들어가야 함)
+            insertNonFull(nodeManager, root, 35)
+
+            // Then: gc2에 삽입됨
+            val updatedGc2 = nodeManager.readNode(gc2.id)!!
+            assertEquals(2, updatedGc2.keyCount)
+            assertEquals(30, updatedGc2.keys[0])
+            assertEquals(35, updatedGc2.keys[1])
+        }
+
+        // === 선제적 분할 테스트 ===
+
+        @Test
+        fun `가득 찬 자식에 삽입 시 먼저 분할 후 삽입한다`() {
+            // Given: 부모 노드와 가득 찬 리프 자식
+            //   parent: [100]
+            //          /     \
+            //   [10,20,30,40,50,60,70]  [110,120]
+            //         (full)
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val otherChild = leaf { keys(110, 120) }
+            val parent =
+                internal {
+                    keys(100)
+                    children(fullChild, otherChild)
+                }
+
+            // When: fullChild 범위에 키 25 삽입
+            val result = insertNonFull(nodeManager, parent, 25)
+
+            // Then: 분할이 발생하고 키가 삽입됨
+            // 분할 후 부모 키: [40, 100]
+            assertEquals(2, result.keyCount)
+            assertEquals(40, result.keys[0])
+            assertEquals(100, result.keys[1])
+
+            // 왼쪽 자식에 25가 삽입됨: [10, 20, 25, 30]
+            val leftChild = nodeManager.readNode(result.children[0])!!
+            assertEquals(4, leftChild.keyCount)
+            assertEquals(25, leftChild.keys[2])
+        }
+
+        @Test
+        fun `분할 후 승격된 키보다 작은 값은 왼쪽 자식에 삽입된다`() {
+            // Given: 가득 찬 자식 [10,20,30,40,50,60,70] (중간 키=40)
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When: 40보다 작은 키 35 삽입
+            val result = insertNonFull(nodeManager, parent, 35)
+
+            // Then: 왼쪽 자식(분할 후 [10,20,30])에 35가 삽입됨 -> [10,20,30,35]
+            val leftChild = nodeManager.readNode(result.children[0])!!
+            assertEquals(4, leftChild.keyCount)
+            assertEquals(35, leftChild.keys[3])
+        }
+
+        @Test
+        fun `분할 후 승격된 키보다 큰 값은 오른쪽 자식에 삽입된다`() {
+            // Given: 가득 찬 자식 [10,20,30,40,50,60,70] (중간 키=40)
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When: 40보다 큰 키 55 삽입
+            val result = insertNonFull(nodeManager, parent, 55)
+
+            // Then: 오른쪽 자식(분할 후 [50,60,70])에 55가 삽입됨 -> [50,55,60,70]
+            val rightChild = nodeManager.readNode(result.children[1])!!
+            assertEquals(4, rightChild.keyCount)
+            assertEquals(50, rightChild.keys[0])
+            assertEquals(55, rightChild.keys[1])
+            assertEquals(60, rightChild.keys[2])
+            assertEquals(70, rightChild.keys[3])
+        }
+
+        // === 전제조건 테스트 ===
+
+        @Test
+        fun `가득 찬 노드에 insertNonFull을 호출하면 예외가 발생한다`() {
+            // Given: 가득 찬 리프 노드
+            val fullNode = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+
+            // When & Then: 예외 발생
+            assertThrows<IllegalArgumentException> {
+                insertNonFull(nodeManager, fullNode, 100)
+            }
+        }
+
+        // === DSL 래퍼 함수 ===
+
+        private fun leaf(block: NodeBuilder.() -> Unit) = this@BTreeTest.leaf(nodeManager, block)
+
+        private fun internal(block: NodeBuilder.() -> Unit) = this@BTreeTest.internal(nodeManager, block)
+
+        private fun fullLeaf(vararg keys: Int) = this@BTreeTest.fullLeaf(nodeManager, *keys)
+    }
 }
