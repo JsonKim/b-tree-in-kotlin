@@ -6,6 +6,10 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+@DslMarker
+annotation class BTreeNodeDsl
 
 @DisplayName("BTree")
 class BTreeTest {
@@ -125,14 +129,14 @@ class BTreeTest {
         private val config = BTreeConfig.DEFAULT
 
         private fun createNodeWithKeys(vararg keys: Int): BTreeNode =
-BTreeNode(
+            BTreeNode(
                 id = 0,
                 isLeaf = true,
                 keyCount = keys.size,
                 keys = keys.copyOf(config.maxKeys),
                 children = IntArray(config.maxChildren),
             )
-            }
+    }
 
     @Nested
     @DisplayName("search")
@@ -266,7 +270,7 @@ BTreeNode(
 
         private fun createLeafWithKeys(vararg keys: Int): BTreeNode {
             val node = nodeManager.allocateNode(isLeaf = true)
-                        val updatedNode = node.copy(keyCount = keys.size, keys = keys.copyOf(node.keys.size))
+            val updatedNode = node.copy(keyCount = keys.size, keys = keys.copyOf(node.keys.size))
             nodeManager.updateNode(updatedNode)
             return updatedNode
         }
@@ -276,14 +280,581 @@ BTreeNode(
             children: List<BTreeNode>,
         ): BTreeNode {
             val node = nodeManager.allocateNode(isLeaf = false)
-                        val updatedNode =
-node.copy(
-keyCount = keys.size,
-keys = keys.copyOf(node.keys.size),
-children = children.map { it.id }.toIntArray().copyOf(node.children.size),
-)
+            val updatedNode =
+                node.copy(
+                    keyCount = keys.size,
+                    keys = keys.copyOf(node.keys.size),
+                    children = children.map { it.id }.toIntArray().copyOf(node.children.size),
+                )
             nodeManager.updateNode(updatedNode)
             return updatedNode
+        }
+    }
+
+    @Nested
+    @DisplayName("splitChild")
+    inner class SplitChildTest {
+        private val config = BTreeConfig.DEFAULT
+        private lateinit var nodeManager: InMemoryNodeManager
+
+        @BeforeEach
+        fun setUp() {
+            nodeManager = InMemoryNodeManager(config)
+        }
+
+        // === 리프 노드 분할 테스트 ===
+
+        @Test
+        fun `가득 찬 리프 자식을 분할하면 왼쪽 노드에 t-1개의 키가 남는다`() {
+            // Given: 부모 노드와 가득 찬 리프 자식
+            //   parent: [ ]
+            //            |
+            //   child: [10, 20, 30, 40, 50, 60, 70]
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When: 분할 실행
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 왼쪽 노드(원래 자식)에 t-1개 키가 남음
+            val leftChild = nodeManager.readNode(updatedParent.children[0])!!
+            assertEquals(config.degree - 1, leftChild.keyCount)
+            assertEquals(10, leftChild.keys[0])
+            assertEquals(20, leftChild.keys[1])
+            assertEquals(30, leftChild.keys[2])
+        }
+
+        @Test
+        fun `가득 찬 리프 자식을 분할하면 새로운 오른쪽 노드에 t-1개의 키가 생긴다`() {
+            // Given
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 오른쪽 노드에 t-1개 키
+            val rightChild = nodeManager.readNode(updatedParent.children[1])!!
+            assertEquals(config.degree - 1, rightChild.keyCount)
+            assertEquals(50, rightChild.keys[0])
+            assertEquals(60, rightChild.keys[1])
+            assertEquals(70, rightChild.keys[2])
+        }
+
+        @Test
+        fun `가득 찬 리프 자식을 분할하면 중간 키가 부모로 승격된다`() {
+            // Given
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 중간 키(40)가 부모로 승격
+            assertEquals(1, updatedParent.keyCount)
+            assertEquals(40, updatedParent.keys[0])
+        }
+
+        @Test
+        fun `분할된 자식 노드들은 리프 속성을 유지한다`() {
+            // Given
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 양쪽 자식 모두 리프
+            val leftChild = nodeManager.readNode(updatedParent.children[0])!!
+            val rightChild = nodeManager.readNode(updatedParent.children[1])!!
+            assertEquals(true, leftChild.isLeaf)
+            assertEquals(true, rightChild.isLeaf)
+        }
+
+        // === 내부 노드 분할 테스트 ===
+
+        @Test
+        fun `가득 찬 내부 노드 자식을 분할하면 자식 포인터도 분배된다`() {
+            // Given: 8개의 손자 노드를 가진 가득 찬 내부 노드
+            //   parent: [ ]
+            //            |
+            //   child: [10, 20, 30, 40, 50, 60, 70]
+            //          /  |   |   |   |   |   |   \
+            //        gc0 gc1 gc2 gc3 gc4 gc5 gc6 gc7
+            val grandChildren = (0..7).map { leaf { keys(it * 10) } }
+            val fullInternalChild =
+                fullInternal(
+                    nodeKeys = intArrayOf(10, 20, 30, 40, 50, 60, 70),
+                    nodeChildren = grandChildren,
+                )
+            val parent =
+                internal {
+                    keys()
+                    children(fullInternalChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 왼쪽 4개, 오른쪽 4개 자식 포인터
+            val leftChild = nodeManager.readNode(updatedParent.children[0])!!
+            val rightChild = nodeManager.readNode(updatedParent.children[1])!!
+
+            // 왼쪽: 3개 키 + 4개 자식
+            assertEquals(config.degree - 1, leftChild.keyCount)
+            // 오른쪽: 3개 키 + 4개 자식
+            assertEquals(config.degree - 1, rightChild.keyCount)
+
+            // 자식 포인터 검증: 왼쪽은 처음 4개 손자
+            assertEquals(grandChildren[0].id, leftChild.children[0])
+            assertEquals(grandChildren[3].id, leftChild.children[3])
+
+            // 오른쪽은 나머지 4개 손자
+            assertEquals(grandChildren[4].id, rightChild.children[0])
+            assertEquals(grandChildren[7].id, rightChild.children[3])
+        }
+
+        @Test
+        fun `분할된 내부 노드들은 내부 노드 속성을 유지한다`() {
+            // Given
+            val grandChildren = (0..7).map { leaf { keys(it * 10) } }
+            val fullInternalChild =
+                fullInternal(
+                    nodeKeys = intArrayOf(10, 20, 30, 40, 50, 60, 70),
+                    nodeChildren = grandChildren,
+                )
+            val parent =
+                internal {
+                    keys()
+                    children(fullInternalChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 양쪽 자식 모두 내부 노드
+            val leftChild = nodeManager.readNode(updatedParent.children[0])!!
+            val rightChild = nodeManager.readNode(updatedParent.children[1])!!
+            assertEquals(false, leftChild.isLeaf)
+            assertEquals(false, rightChild.isLeaf)
+        }
+
+        @Test
+        fun `내부 노드를 분할하면 자식 노드들이 올바르게 분배된다`() {
+            // Given: 의미 있는 키 범위를 가진 3층 트리
+            //
+            // Before split:
+            //   parent: [ ]
+            //            |
+            //   child: [20, 40, 60, 80, 100, 120, 140]  (가득 찬 내부 노드)
+            //         /   |    |    |    |     |     |    \
+            //      gc0  gc1  gc2  gc3  gc4   gc5   gc6   gc7
+            //     [5]  [25]  [45] [65] [85] [105] [125] [145]
+            //
+            // After split:
+            //   parent: [80]
+            //          /     \
+            //    left         right
+            //   [20,40,60]   [100,120,140]
+            //   / |  |  \    /   |    |   \
+            // gc0 gc1 gc2 gc3  gc4  gc5  gc6  gc7
+            //
+            // - 왼쪽 노드: 키 [20, 40, 60], 자식 [gc0, gc1, gc2, gc3]
+            // - 오른쪽 노드: 키 [100, 120, 140], 자식 [gc4, gc5, gc6, gc7]
+            // - 중간 키 80이 부모로 승격
+
+            val gc0 = leaf { keys(5) }
+            val gc1 = leaf { keys(25) }
+            val gc2 = leaf { keys(45) }
+            val gc3 = leaf { keys(65) }
+            val gc4 = leaf { keys(85) }
+            val gc5 = leaf { keys(105) }
+            val gc6 = leaf { keys(125) }
+            val gc7 = leaf { keys(145) }
+            val grandChildren = listOf(gc0, gc1, gc2, gc3, gc4, gc5, gc6, gc7)
+
+            val fullInternalChild =
+                fullInternal(
+                    nodeKeys = intArrayOf(20, 40, 60, 80, 100, 120, 140),
+                    nodeChildren = grandChildren,
+                )
+            val parent =
+                internal {
+                    keys()
+                    children(fullInternalChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 중간 키 80이 부모로 승격
+            assertEquals(1, updatedParent.keyCount)
+            assertEquals(80, updatedParent.keys[0])
+
+            // Then: 왼쪽 노드 검증 - 키 [20, 40, 60], 자식 [gc0, gc1, gc2, gc3]
+            val leftChild = nodeManager.readNode(updatedParent.children[0])!!
+            assertEquals(3, leftChild.keyCount)
+            assertEquals(20, leftChild.keys[0])
+            assertEquals(40, leftChild.keys[1])
+            assertEquals(60, leftChild.keys[2])
+            assertEquals(gc0.id, leftChild.children[0])
+            assertEquals(gc1.id, leftChild.children[1])
+            assertEquals(gc2.id, leftChild.children[2])
+            assertEquals(gc3.id, leftChild.children[3])
+
+            // Then: 오른쪽 노드 검증 - 키 [100, 120, 140], 자식 [gc4, gc5, gc6, gc7]
+            val rightChild = nodeManager.readNode(updatedParent.children[1])!!
+            assertEquals(3, rightChild.keyCount)
+            assertEquals(100, rightChild.keys[0])
+            assertEquals(120, rightChild.keys[1])
+            assertEquals(140, rightChild.keys[2])
+            assertEquals(gc4.id, rightChild.children[0])
+            assertEquals(gc5.id, rightChild.children[1])
+            assertEquals(gc6.id, rightChild.children[2])
+            assertEquals(gc7.id, rightChild.children[3])
+        }
+
+        // === 부모 노드 업데이트 테스트 ===
+
+        @Test
+        fun `분할 후 부모의 keyCount가 1 증가한다`() {
+            // Given: 이미 키가 있는 부모
+            //   parent: [80]
+            //          /    \
+            //   [10..70]   [100,110]
+            //    (full)
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val otherChild = leaf { keys(100, 110) }
+            val parent =
+                internal {
+                    keys(80)
+                    children(fullChild, otherChild)
+                }
+            val originalKeyCount = parent.keyCount
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then
+            assertEquals(originalKeyCount + 1, updatedParent.keyCount)
+        }
+
+        @Test
+        fun `분할 후 새 자식이 부모의 올바른 위치에 연결된다`() {
+            // Given: 키 80을 가진 부모와 두 자식
+            //   parent: [80]
+            //          /    \
+            //   [10..70]   [100,110]
+            //    (full)
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val otherChild = leaf { keys(100, 110) }
+            val parent =
+                internal {
+                    keys(80)
+                    children(fullChild, otherChild)
+                }
+
+            // When: 첫 번째 자식(fullChild) 분할
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 부모는 이제 3개의 자식을 가짐
+            // children[0] = leftChild (10,20,30)
+            // children[1] = rightChild (50,60,70) - 새로 생성
+            // children[2] = otherChild (100,110) - 기존 자식
+            assertEquals(2, updatedParent.keyCount) // 40, 80
+            assertEquals(40, updatedParent.keys[0])
+            assertEquals(80, updatedParent.keys[1])
+
+            val rightChild = nodeManager.readNode(updatedParent.children[1])!!
+            assertEquals(50, rightChild.keys[0])
+
+            val movedOtherChild = nodeManager.readNode(updatedParent.children[2])!!
+            assertEquals(100, movedOtherChild.keys[0])
+        }
+
+        // === 분할 위치별 테스트 ===
+
+        @Test
+        fun `부모의 첫 번째 자식을 분할할 수 있다`() {
+            // Given
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val parent =
+                internal {
+                    keys()
+                    children(fullChild)
+                }
+
+            // When
+            val updatedParent = splitChild(nodeManager, parent, 0)
+
+            // Then: 정상 분할
+            assertEquals(1, updatedParent.keyCount)
+            assertEquals(40, updatedParent.keys[0])
+        }
+
+        @Test
+        fun `부모의 마지막 자식을 분할할 수 있다`() {
+            // Given: 3개의 자식을 가진 부모, 마지막 자식이 가득 참
+            //   parent: [30, 60]
+            //          /    |    \
+            //   [10,20] [40,50] [70..130]
+            //                    (full)
+            val child1 = leaf { keys(10, 20) }
+            val child2 = leaf { keys(40, 50) }
+            val fullChild = fullLeaf(70, 80, 90, 100, 110, 120, 130)
+            val parent =
+                internal {
+                    keys(30, 60)
+                    children(child1, child2, fullChild)
+                }
+
+            // When: 마지막 자식(index=2) 분할
+            val updatedParent = splitChild(nodeManager, parent, 2)
+
+            // Then
+            assertEquals(3, updatedParent.keyCount) // 30, 60, 100
+            assertEquals(100, updatedParent.keys[2])
+
+            // 기존 자식들은 그대로
+            assertEquals(child1.id, updatedParent.children[0])
+            assertEquals(child2.id, updatedParent.children[1])
+        }
+
+        @Test
+        fun `부모의 중간 자식을 분할하면 기존 키와 자식이 오른쪽으로 시프트된다`() {
+            // Given: 3개의 자식, 중간 자식이 가득 참
+            //   parent: [30, 110]
+            //          /    |     \
+            //   [10,20] [40..100] [120,130]
+            //            (full)
+            val child1 = leaf { keys(10, 20) }
+            val fullChild = fullLeaf(40, 50, 60, 70, 80, 90, 100)
+            val child3 = leaf { keys(120, 130) }
+            val parent =
+                internal {
+                    keys(30, 110)
+                    children(child1, fullChild, child3)
+                }
+
+            // When: 중간 자식(index=1) 분할
+            val updatedParent = splitChild(nodeManager, parent, 1)
+
+            // Then: 키 배열 = [30, 70, 110]
+            assertEquals(3, updatedParent.keyCount)
+            assertEquals(30, updatedParent.keys[0])
+            assertEquals(70, updatedParent.keys[1]) // 승격된 키
+            assertEquals(110, updatedParent.keys[2]) // 시프트된 키
+
+            // 자식 배열: child1, leftChild, rightChild, child3
+            assertEquals(child1.id, updatedParent.children[0])
+            assertEquals(child3.id, updatedParent.children[3])
+        }
+
+        // === 예외 상황 테스트 ===
+
+        @Test
+        fun `자식 노드가 존재하지 않으면 예외가 발생한다`() {
+            // Given: 부모 노드가 존재하지 않는 자식 ID를 참조
+            val parent = nodeManager.allocateNode(isLeaf = false)
+            val invalidChildId = 9999
+            val childrenArray = parent.children.copyOf()
+            childrenArray[0] = invalidChildId
+            val parentWithInvalidChild = parent.copy(children = childrenArray)
+            nodeManager.updateNode(parentWithInvalidChild)
+
+            // When & Then: 분할 시도 시 IllegalStateException 발생
+            assertThrows<IllegalStateException> {
+                splitChild(nodeManager, parentWithInvalidChild, 0)
+            }
+        }
+
+        @Test
+        fun `자식 노드가 가득 차지 않으면 예외가 발생한다`() {
+            // Given: 가득 차지 않은 자식 노드
+            val notFullChild = leaf { keys(10, 20, 30) }
+            val parent =
+                internal {
+                    keys()
+                    children(notFullChild)
+                }
+
+            // When & Then: 분할 시도 시 IllegalArgumentException 발생
+            assertThrows<IllegalArgumentException> {
+                splitChild(nodeManager, parent, 0)
+            }
+        }
+
+        @Test
+        fun `부모 노드가 가득 찼으면 예외가 발생한다`() {
+            // Given: 가득 찬 자식과 가득 찬 부모
+            //   fullParent: [100, 200, 300, 400, 500, 600, 700]  (7개 키 - 가득 참)
+            //               |
+            //   fullChild: [10, 20, 30, 40, 50, 60, 70]  (가득 참)
+            val fullChild = fullLeaf(10, 20, 30, 40, 50, 60, 70)
+            val fullParentKeys = (1..config.maxKeys).map { it * 100 }.toIntArray()
+            val fullParent =
+                internal {
+                    keys(*fullParentKeys)
+                    children(fullChild, *(1..config.maxKeys).map { leaf { keys(it * 1000) } }.toTypedArray())
+                }
+
+            // When & Then: 분할 시도 시 IllegalArgumentException 발생
+            assertThrows<IllegalArgumentException> {
+                splitChild(nodeManager, fullParent, 0)
+            }
+        }
+
+        // === DSL 기반 노드 빌더 ===
+
+        @BTreeNodeDsl
+        inner class NodeBuilder(
+            private val isLeaf: Boolean,
+        ) {
+            private var keys: List<Int> = emptyList()
+            private var children: List<BTreeNode> = emptyList()
+
+            /**
+             * 노드의 키를 설정한다.
+             *
+             * 사용 예:
+             * ```
+             * keys(10, 20, 30)  // 3개의 키를 가진 노드
+             * keys()             // 빈 노드 (keyCount = 0)
+             * ```
+             */
+            fun keys(vararg values: Int) {
+                this.keys = values.toList()
+            }
+
+            /**
+             * 내부 노드의 자식들을 설정한다.
+             *
+             * 사용 예:
+             * ```
+             * children(leftChild, rightChild)
+             * ```
+             */
+            fun children(vararg nodes: BTreeNode) {
+                require(!isLeaf) { "리프 노드는 자식을 가질 수 없습니다" }
+                this.children = nodes.toList()
+            }
+
+            internal fun build(): BTreeNode {
+                require(keys.size <= config.maxKeys) {
+                    "키 개수(${keys.size})가 최대치(${config.maxKeys})를 초과합니다"
+                }
+                if (!isLeaf && keys.isNotEmpty()) {
+                    require(children.size == keys.size + 1) {
+                        "내부 노드의 자식 수(${children.size})는 키 수(${keys.size}) + 1이어야 합니다"
+                    }
+                }
+
+                val node = nodeManager.allocateNode(isLeaf)
+                val keysArray = keys.toIntArray().copyOf(config.maxKeys)
+                val childrenArray =
+                    if (isLeaf) {
+                        IntArray(config.maxChildren)
+                    } else {
+                        children.map { it.id }.toIntArray().copyOf(config.maxChildren)
+                    }
+
+                val updatedNode =
+                    node.copy(
+                        keyCount = keys.size,
+                        keys = keysArray,
+                        children = childrenArray,
+                    )
+                nodeManager.updateNode(updatedNode)
+                return updatedNode
+            }
+        }
+
+        /**
+         * 리프 노드를 생성한다.
+         *
+         * 사용 예:
+         * ```
+         * // 키가 3개인 리프 노드
+         * val node = leaf {
+         *     keys(10, 20, 30)
+         * }
+         * ```
+         */
+        private fun leaf(block: NodeBuilder.() -> Unit): BTreeNode {
+            val builder = NodeBuilder(isLeaf = true)
+            builder.block()
+            return builder.build()
+        }
+
+        /**
+         * 내부 노드를 생성한다.
+         *
+         * 사용 예:
+         * ```
+         * // 2층 트리:
+         * //        [30]
+         * //       /    \
+         * //   [10,20]  [40,50]
+         *
+         * val left = leaf { keys(10, 20) }
+         * val right = leaf { keys(40, 50) }
+         * val root = internal {
+         *     keys(30)
+         *     children(left, right)
+         * }
+         * ```
+         */
+        private fun internal(block: NodeBuilder.() -> Unit): BTreeNode {
+            val builder = NodeBuilder(isLeaf = false)
+            builder.block()
+            return builder.build()
+        }
+
+        /**
+         * 가득 찬 리프 노드를 생성한다.
+         * 키 개수가 maxKeys와 일치하는지 검증한다.
+         */
+        private fun fullLeaf(vararg keys: Int): BTreeNode {
+            require(keys.size == config.maxKeys) {
+                "가득 찬 리프는 ${config.maxKeys}개의 키가 필요합니다 (제공됨: ${keys.size})"
+            }
+            return leaf { keys(*keys) }
+        }
+
+        /**
+         * 가득 찬 내부 노드를 생성한다.
+         * 키 개수가 maxKeys, 자식 개수가 maxChildren과 일치하는지 검증한다.
+         */
+        private fun fullInternal(
+            nodeKeys: IntArray,
+            nodeChildren: List<BTreeNode>,
+        ): BTreeNode {
+            require(nodeKeys.size == config.maxKeys) {
+                "가득 찬 내부 노드는 ${config.maxKeys}개의 키가 필요합니다"
+            }
+            require(nodeChildren.size == config.maxChildren) {
+                "가득 찬 내부 노드는 ${config.maxChildren}개의 자식이 필요합니다"
+            }
+            return internal {
+                keys(*nodeKeys)
+                children(*nodeChildren.toTypedArray())
+            }
         }
     }
 }
