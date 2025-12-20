@@ -164,6 +164,10 @@ fun splitChild(
 
     // 오른쪽 노드: 새 노드에 뒤쪽 절반 복사
     val rightNode = nodeManager.allocateNode(isLeaf = fullChild.isLeaf)
+val rightKeys =
+        fullChild.keys
+            .sliceArray(medianIndex + 1..<fullChild.keyCount)
+            .copyOf(config.maxKeys)
     val rightChildren =
         if (fullChild.isLeaf) {
             rightNode.children
@@ -172,7 +176,7 @@ fun splitChild(
         }
     nodeManager.updateNode(
         rightNode.copy(
-            keys = fullChild.keys.sliceArray(medianIndex + 1..<fullChild.keyCount),
+            keys = rightKeys,
             keyCount = config.minKeys,
             children = rightChildren,
         ),
