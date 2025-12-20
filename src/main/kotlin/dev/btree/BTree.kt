@@ -212,6 +212,7 @@ val rightKeys =
             keyCount = parent.keyCount + 1,
             children = newChildren,
         )
+    nodeManager.updateNode(updatedParent)
 
     return updatedParent
 }
