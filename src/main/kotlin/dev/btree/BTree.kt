@@ -327,3 +327,50 @@ fun insertNonFull(
     val updatedNode = checkNotNull(nodeManager.readNode(node.id))
     return updatedNode
 }
+
+/**
+ * B-Tree에 키를 삽입한다.
+ *
+ * @param nodeManager 노드 저장소
+ * @param key 삽입할 키
+ */
+fun insert(
+    nodeManager: NodeManager,
+    key: Int,
+) {
+    val config = nodeManager.config
+
+    val rootNode = nodeManager.getRoot() ?: nodeManager.allocateNode(isLeaf = true)
+
+    val node =
+        if (rootNode.keyCount == config.maxKeys) {
+            val (leftNode, keyOfMedian, rightNode) = splitNode(nodeManager, rootNode)
+
+            val newRootNode = nodeManager.allocateNode(isLeaf = false)
+
+            val rootKeys = leftNode.keys.copyOf()
+            rootKeys[0] = keyOfMedian
+
+            val rootChildren = IntArray(config.maxChildren)
+            rootChildren[0] = leftNode.id
+            rootChildren[1] = rightNode.id
+
+            val updatedNewRoot =
+                newRootNode.copy(
+                    keys = rootKeys,
+                    keyCount = 1,
+                    children = rootChildren,
+                )
+            nodeManager.updateNode(updatedNewRoot)
+            nodeManager.updateNode(leftNode)
+            nodeManager.updateNode(rightNode)
+
+            updatedNewRoot
+        } else {
+            rootNode
+        }
+
+    nodeManager.setRoot(node)
+
+    insertNonFull(nodeManager, node, key)
+}
