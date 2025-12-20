@@ -97,6 +97,71 @@ fun search(
 }
 
 /**
+ * 가득 찬 노드를 분할한다.
+ *
+ * 가득 찬 노드를 두 개의 노드로 분할하고 중간 키를 반환한다.
+ * splitChild에서 자식 노드 분할 시, insert에서 루트 노드 분할 시 사용된다.
+ *
+ * @param nodeManager 노드 저장소
+ * @param node 분할할 노드 (가득 차 있어야 함)
+ * @return Triple(왼쪽노드, 중간키, 오른쪽노드)
+ * @throws IllegalArgumentException 노드가 가득 차 있지 않은 경우
+ */
+fun splitNode(
+    nodeManager: NodeManager,
+    node: BTreeNode,
+): Triple<BTreeNode, Int, BTreeNode> {
+    val config = nodeManager.config
+
+    require(node.keyCount == config.maxKeys) {
+        "분할할 노드가 가득 차 있어야 합니다: keyCount=${node.keyCount}, maxKeys=${config.maxKeys}"
+    }
+
+    val medianIndex = config.medianIndex
+    val keyOfMedian = node.keys[medianIndex]
+
+    // 왼쪽 노드: 원본 노드에 앞쪽 절반만 남김
+    val leftChildren =
+        if (node.isLeaf) {
+            node.children
+        } else {
+            // 전체 크기 배열 유지 (내부 노드가 나중에 부모가 될 수 있음)
+            val arr = IntArray(config.maxChildren)
+            node.children.copyInto(arr, 0, 0, config.degree + 1)
+            arr
+        }
+
+    // 오른쪽 노드: 새 노드에 뒤쪽 절반 복사
+    val rightNode = nodeManager.allocateNode(isLeaf = node.isLeaf)
+    val rightKeys =
+        node.keys
+            .sliceArray(medianIndex + 1..<node.keyCount)
+            .copyOf(config.maxKeys)
+    val rightChildren =
+        if (node.isLeaf) {
+            rightNode.children
+        } else {
+            // 전체 크기 배열 유지
+            val arr = IntArray(config.maxChildren)
+            node.children.copyInto(arr, 0, config.degree, config.maxChildren)
+            arr
+        }
+
+    return Triple(
+        node.copy(
+            keyCount = config.minKeys,
+            children = leftChildren,
+        ),
+        keyOfMedian,
+        rightNode.copy(
+            keys = rightKeys,
+            keyCount = config.minKeys,
+            children = rightChildren,
+        ),
+    )
+}
+
+/**
  * 가득 찬 자식 노드를 분할한다.
 *
  * B-Tree에서 노드가 가득 차면(keyCount == maxKeys) 삽입 전에 분할이 필요하다.
@@ -145,42 +210,9 @@ fun splitChild(
         "분할할 노드가 가득 차 있어야 합니다: keyCount=${fullChild.keyCount}, maxKeys=${config.maxKeys}"
     }
 
-    val medianIndex = config.degree - 1
-    val keyOfMedian = fullChild.keys[medianIndex]
-
-    // 왼쪽 노드: 원본 노드에 앞쪽 절반만 남김
-    val leftChildren =
-        if (fullChild.isLeaf) {
-            fullChild.children
-        } else {
-            fullChild.children.sliceArray(0..config.degree)
-        }
-    nodeManager.updateNode(
-        fullChild.copy(
-            keyCount = config.minKeys,
-            children = leftChildren,
-        ),
-    )
-
-    // 오른쪽 노드: 새 노드에 뒤쪽 절반 복사
-    val rightNode = nodeManager.allocateNode(isLeaf = fullChild.isLeaf)
-    val rightKeys =
-        fullChild.keys
-            .sliceArray(medianIndex + 1..<fullChild.keyCount)
-            .copyOf(config.maxKeys)
-    val rightChildren =
-        if (fullChild.isLeaf) {
-            rightNode.children
-        } else {
-            fullChild.children.sliceArray(config.degree..<config.maxChildren)
-        }
-    nodeManager.updateNode(
-        rightNode.copy(
-            keys = rightKeys,
-            keyCount = config.minKeys,
-            children = rightChildren,
-        ),
-    )
+    val (leftNode, keyOfMedian, rightNode) = splitNode(nodeManager, fullChild)
+    nodeManager.updateNode(leftNode)
+    nodeManager.updateNode(rightNode)
 
     // 부모의 키 배열: 중간 키 삽입을 위해 오른쪽으로 shift
     // - keys[i]는 children[i]와 children[i+1] 사이의 구분자
