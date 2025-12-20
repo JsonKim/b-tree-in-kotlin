@@ -275,8 +275,7 @@ fun insertNonFull(
             return
         }
 
-        val child = nodeManager.readNode(node.children[index])
-        checkNotNull(child)
+        val child = checkNotNull(nodeManager.readNode(node.children[index]))
 
         if (child.keyCount != config.maxKeys) {
             return go(child)
@@ -293,7 +292,6 @@ fun insertNonFull(
     }
 
     go(node)
-    val updatedNode = nodeManager.readNode(node.id)
-    checkNotNull(updatedNode)
+    val updatedNode = checkNotNull(nodeManager.readNode(node.id))
     return updatedNode
 }
