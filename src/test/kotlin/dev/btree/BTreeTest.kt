@@ -1161,4 +1161,348 @@ class BTreeTest {
 
         private fun fullLeaf(vararg keys: Int) = this@BTreeTest.fullLeaf(nodeManager, *keys)
     }
+
+    @Nested
+    @DisplayName("insert")
+    inner class InsertTest {
+        private lateinit var nodeManager: InMemoryNodeManager
+
+        @BeforeEach
+        fun setUp() {
+            nodeManager = InMemoryNodeManager(config)
+        }
+
+        // === 빈 트리 삽입 테스트 ===
+
+        @Test
+        fun `빈 트리에 키를 삽입하면 루트가 생성된다`() {
+            // When
+            insert(nodeManager, 10)
+
+            // Then
+            val root = nodeManager.getRoot()
+            assertEquals(true, root != null)
+            assertEquals(true, root!!.isLeaf)
+            assertEquals(1, root.keyCount)
+            assertEquals(10, root.keys[0])
+        }
+
+        @Test
+        fun `빈 트리에 키를 삽입하면 해당 키를 search로 찾을 수 있다`() {
+            // When
+            insert(nodeManager, 42)
+
+            // Then
+            val result = search(nodeManager, 42)
+            assertEquals(42, result)
+        }
+
+        @Test
+        fun `빈 트리에 여러 키를 순차 삽입하면 정렬 순서가 유지된다`() {
+            // When
+            insert(nodeManager, 30)
+            insert(nodeManager, 10)
+            insert(nodeManager, 20)
+
+            // Then
+            val root = nodeManager.getRoot()!!
+            assertEquals(3, root.keyCount)
+            assertEquals(10, root.keys[0])
+            assertEquals(20, root.keys[1])
+            assertEquals(30, root.keys[2])
+        }
+
+        // === 리프 노드 삽입 테스트 ===
+
+        @Test
+        fun `리프 루트에 키를 삽입하면 keyCount가 증가한다`() {
+            // Given
+            insert(nodeManager, 10)
+            val originalKeyCount = nodeManager.getRoot()!!.keyCount
+
+            // When
+            insert(nodeManager, 20)
+
+            // Then
+            val root = nodeManager.getRoot()!!
+            assertEquals(originalKeyCount + 1, root.keyCount)
+        }
+
+        @Test
+        fun `리프 루트의 앞에 키를 삽입하면 정렬 순서가 유지된다`() {
+            // Given
+            insert(nodeManager, 20)
+            insert(nodeManager, 30)
+
+            // When
+            insert(nodeManager, 10)
+
+            // Then
+            val root = nodeManager.getRoot()!!
+            assertEquals(10, root.keys[0])
+            assertEquals(20, root.keys[1])
+            assertEquals(30, root.keys[2])
+        }
+
+        @Test
+        fun `리프 루트의 중간에 키를 삽입하면 정렬 순서가 유지된다`() {
+            // Given
+            insert(nodeManager, 10)
+            insert(nodeManager, 30)
+
+            // When
+            insert(nodeManager, 20)
+
+            // Then
+            val root = nodeManager.getRoot()!!
+            assertEquals(10, root.keys[0])
+            assertEquals(20, root.keys[1])
+            assertEquals(30, root.keys[2])
+        }
+
+        @Test
+        fun `리프 루트의 뒤에 키를 삽입하면 정렬 순서가 유지된다`() {
+            // Given
+            insert(nodeManager, 10)
+            insert(nodeManager, 20)
+
+            // When
+            insert(nodeManager, 30)
+
+            // Then
+            val root = nodeManager.getRoot()!!
+            assertEquals(10, root.keys[0])
+            assertEquals(20, root.keys[1])
+            assertEquals(30, root.keys[2])
+        }
+
+        // === 루트 분할 테스트 ===
+
+        @Test
+        fun `가득 찬 리프 루트에 키를 삽입하면 루트 분할이 발생한다`() {
+            // Given: 가득 찬 리프 루트 (7개 키)
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+            val fullRoot = nodeManager.getRoot()!!
+            assertEquals(config.maxKeys, fullRoot.keyCount)
+
+            // When: 추가 키 삽입
+            insert(nodeManager, 35)
+
+            // Then: 루트가 변경됨 (분할 발생)
+            val newRoot = nodeManager.getRoot()!!
+            assertEquals(false, newRoot.isLeaf)
+        }
+
+        @Test
+        fun `루트 분할 후 새 루트는 내부 노드다`() {
+            // Given
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+
+            // When
+            insert(nodeManager, 80)
+
+            // Then
+            val newRoot = nodeManager.getRoot()!!
+            assertEquals(false, newRoot.isLeaf)
+        }
+
+        @Test
+        fun `루트 분할 후 새 루트의 keyCount는 1이다`() {
+            // Given
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+
+            // When
+            insert(nodeManager, 80)
+
+            // Then
+            val newRoot = nodeManager.getRoot()!!
+            assertEquals(1, newRoot.keyCount)
+        }
+
+        @Test
+        fun `루트 분할 후 중간 키가 새 루트로 승격된다`() {
+            // Given: [10, 20, 30, 40, 50, 60, 70] - 중간 키는 40
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+
+            // When
+            insert(nodeManager, 80)
+
+            // Then: 중간 키 40이 새 루트에 있음
+            val newRoot = nodeManager.getRoot()!!
+            assertEquals(40, newRoot.keys[0])
+        }
+
+        @Test
+        fun `루트 분할 후 왼쪽 자식에 작은 키들이 있다`() {
+            // Given
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+
+            // When
+            insert(nodeManager, 80)
+
+            // Then
+            val newRoot = nodeManager.getRoot()!!
+            val leftChild = nodeManager.readNode(newRoot.children[0])!!
+            assertEquals(true, leftChild.isLeaf)
+            assertEquals(3, leftChild.keyCount)
+            assertEquals(10, leftChild.keys[0])
+            assertEquals(20, leftChild.keys[1])
+            assertEquals(30, leftChild.keys[2])
+        }
+
+        @Test
+        fun `루트 분할 후 오른쪽 자식에 큰 키들이 있다`() {
+            // Given
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+
+            // When
+            insert(nodeManager, 80)
+
+            // Then
+            val newRoot = nodeManager.getRoot()!!
+            val rightChild = nodeManager.readNode(newRoot.children[1])!!
+            assertEquals(true, rightChild.isLeaf)
+            assertEquals(4, rightChild.keyCount) // 50, 60, 70, 80
+            assertEquals(50, rightChild.keys[0])
+            assertEquals(60, rightChild.keys[1])
+            assertEquals(70, rightChild.keys[2])
+            assertEquals(80, rightChild.keys[3])
+        }
+
+        @Test
+        fun `루트 분할 후 모든 키가 search로 검색 가능하다`() {
+            // Given
+            val keys = listOf(10, 20, 30, 40, 50, 60, 70)
+            keys.forEach { insert(nodeManager, it) }
+
+            // When
+            insert(nodeManager, 80)
+
+            // Then: 모든 키 검색 가능
+            (keys + 80).forEach { key ->
+                assertEquals(key, search(nodeManager, key))
+            }
+        }
+
+        // === 자식 리프 분할 테스트 ===
+
+        @Test
+        fun `2층 트리에서 가득 찬 자식 리프에 삽입하면 자식 분할이 발생한다`() {
+            // Given: 2층 트리 생성 - 루트 분할 후 오른쪽 자식을 가득 채움
+            //        [40]
+            //       /    \
+            //   [10,20,30]  [50,60,70]
+            listOf(10, 20, 30, 40, 50, 60, 70).forEach { insert(nodeManager, it) }
+
+            // 오른쪽 자식을 가득 채움: [50,60,70,75,80,85,90]
+            listOf(75, 80, 85, 90).forEach { insert(nodeManager, it) }
+
+            // When: 오른쪽 자식 범위에 키 삽입 (분할 유발)
+            insert(nodeManager, 77)
+
+            // Then: 모든 키가 검색 가능하고 트리 구조가 올바름
+            listOf(10, 20, 30, 40, 50, 60, 70, 75, 77, 80, 85, 90).forEach { key ->
+                assertEquals(key, search(nodeManager, key))
+            }
+
+            // 루트의 keyCount가 증가함 (자식 분할로 키가 승격됨)
+            val root = nodeManager.getRoot()!!
+            assertEquals(2, root.keyCount)
+        }
+
+        // === 다단계 삽입 테스트 ===
+
+        @Test
+        fun `연속 삽입으로 2층 트리가 형성된다`() {
+            // Given & When: maxKeys + 1 개 키 삽입
+            (1..config.maxKeys + 1).forEach { insert(nodeManager, it * 10) }
+
+            // Then: 2층 트리
+            val root = nodeManager.getRoot()!!
+            assertEquals(false, root.isLeaf)
+
+            val leftChild = nodeManager.readNode(root.children[0])!!
+            assertEquals(true, leftChild.isLeaf)
+        }
+
+        @Test
+        fun `내부 루트가 가득 찬 상태에서 삽입하면 루트 분할이 발생한다`() {
+            // Given: 내부 루트가 가득 찰 때까지 삽입
+            // t=4일 때, 충분히 많은 키를 삽입하여 루트가 가득 차게 함
+            // 리프 분할이 여러 번 발생하여 내부 루트가 가득 차야 함
+            val keysToInsert = (1..50).map { it * 10 }
+            keysToInsert.forEach { insert(nodeManager, it) }
+
+            // When: 추가 삽입 (루트 분할이 발생할 수 있음)
+            insert(nodeManager, 505)
+
+            // Then: 모든 키가 검색 가능
+            (keysToInsert + 505).forEach { key ->
+                assertEquals(key, search(nodeManager, key))
+            }
+        }
+
+        // === 중복 키 처리 테스트 ===
+
+        @Test
+        fun `이미 존재하는 키를 삽입하면 예외가 발생한다`() {
+            // Given
+            insert(nodeManager, 10)
+            insert(nodeManager, 20)
+
+            // When & Then
+            assertThrows<IllegalArgumentException> {
+                insert(nodeManager, 10)
+            }
+        }
+
+        @Test
+        fun `루트 분할 후 중복 키를 삽입하면 예외가 발생한다`() {
+            // Given
+            listOf(10, 20, 30, 40, 50, 60, 70, 80).forEach { insert(nodeManager, it) }
+
+            // When & Then
+            assertThrows<IllegalArgumentException> {
+                insert(nodeManager, 40)
+            }
+        }
+
+        // === 대규모 테스트 ===
+
+        @Test
+        fun `1000개 키를 순차 삽입 후 모두 검색 가능하다`() {
+            // Given & When
+            val keys = (1..1000).toList()
+            keys.forEach { insert(nodeManager, it) }
+
+            // Then
+            keys.forEach { key ->
+                assertEquals(key, search(nodeManager, key))
+            }
+        }
+
+        @Test
+        fun `1000개 키를 역순 삽입 후 모두 검색 가능하다`() {
+            // Given & When
+            val keys = (1000 downTo 1).toList()
+            keys.forEach { insert(nodeManager, it) }
+
+            // Then
+            keys.forEach { key ->
+                assertEquals(key, search(nodeManager, key))
+            }
+        }
+
+        @Test
+        fun `1000개 키를 랜덤 삽입 후 모두 검색 가능하다`() {
+            // Given & When
+            val keys = (1..1000).shuffled(java.util.Random(42))
+            keys.forEach { insert(nodeManager, it) }
+
+            // Then
+            keys.forEach { key ->
+                assertEquals(key, search(nodeManager, key))
+            }
+        }
+    }
 }
