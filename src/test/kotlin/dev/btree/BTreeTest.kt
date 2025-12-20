@@ -1142,6 +1142,17 @@ class BTreeTest {
             }
         }
 
+        @Test
+        fun `이미 존재하는 키를 삽입하면 예외가 발생한다`() {
+            // Given: 키 10, 20, 30이 있는 리프 노드
+            val leaf = leaf { keys(10, 20, 30) }
+
+            // When & Then: 중복 키 삽입 시 예외 발생
+            assertThrows<IllegalArgumentException> {
+                insertNonFull(nodeManager, leaf, 20)
+            }
+        }
+
         // === DSL 래퍼 함수 ===
 
         private fun leaf(block: NodeBuilder.() -> Unit) = this@BTreeTest.leaf(nodeManager, block)
