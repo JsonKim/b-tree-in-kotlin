@@ -40,6 +40,7 @@ data class BTreeConfig(
     val maxKeys: Int get() = 2 * degree - 1
     val minKeys: Int get() = degree - 1
     val maxChildren: Int get() = 2 * degree
+    val medianIndex: Int get() = degree - 1
 
     companion object {
         /**
