@@ -164,7 +164,7 @@ fun splitChild(
 
     // 오른쪽 노드: 새 노드에 뒤쪽 절반 복사
     val rightNode = nodeManager.allocateNode(isLeaf = fullChild.isLeaf)
-val rightKeys =
+    val rightKeys =
         fullChild.keys
             .sliceArray(medianIndex + 1..<fullChild.keyCount)
             .copyOf(config.maxKeys)
@@ -215,4 +215,85 @@ val rightKeys =
     nodeManager.updateNode(updatedParent)
 
     return updatedParent
+}
+
+/**
+ * non-full 노드에 키를 삽입한다.
+ *
+ * 이 함수는 주어진 노드가 가득 차지 않았음을 전제로 한다.
+ * 가득 찬 노드에 대해서는 호출 전에 splitChild로 분할해야 한다.
+ *
+ * ## 동작 방식
+ *
+ * ### 리프 노드
+ * 키를 직접 삽입한다. 정렬 순서를 유지하기 위해 기존 키들을 오른쪽으로 시프트한다.
+ *
+ * ### 내부 노드
+ * 1. 키가 삽입될 자식을 찾는다 (findKeyIndex 사용)
+ * 2. 해당 자식이 가득 찼으면 먼저 분할 (선제적 분할)
+ * 3. 적절한 자식에 재귀적으로 삽입
+ *
+ * ## 선제적 분할 (Proactive Split)
+ * 자식으로 내려가기 전에 분할하면, 분할로 인해 부모가 수정되어도
+ * 이미 부모에 여유 공간이 있으므로 추가 분할이 필요 없다.
+ *
+ * @param nodeManager 노드 저장소
+ * @param node 삽입할 노드 (가득 차지 않아야 함)
+ * @param key 삽입할 키
+ * @return 업데이트된 노드
+ * @throws IllegalArgumentException 노드가 가득 찬 경우
+ */
+fun insertNonFull(
+    nodeManager: NodeManager,
+    node: BTreeNode,
+    key: Int,
+): BTreeNode {
+    val config = nodeManager.config
+
+    tailrec fun go(node: BTreeNode) {
+        val (index, found) = findKeyIndex(node, key)
+
+        if (found) {
+            throw IllegalArgumentException("중복 키: $key")
+        }
+
+        if (node.isLeaf) {
+            if (node.keyCount == config.maxKeys) {
+                throw IllegalArgumentException("가득 찬 노드")
+            }
+
+            val newKeys = node.keys.copyOf()
+            newKeys.copyInto(newKeys, index + 1, index, node.keyCount)
+            newKeys[index] = key
+
+            nodeManager.updateNode(
+                node.copy(
+                    keys = newKeys,
+                    keyCount = node.keyCount + 1,
+                ),
+            )
+            return
+        }
+
+        val child = nodeManager.readNode(node.children[index])
+        checkNotNull(child)
+
+        if (child.keyCount != config.maxKeys) {
+            return go(child)
+        }
+
+        val splitNode = splitChild(nodeManager, node, index)
+        val medianKey = splitNode.keys[index] // 승격된 키
+
+        // 승격된 키와 비교하여 적절한 자식으로 이동
+        val targetIndex = if (key < medianKey) index else index + 1
+        val targetChild = nodeManager.readNode(splitNode.children[targetIndex])
+        checkNotNull(targetChild)
+        return go(targetChild)
+    }
+
+    go(node)
+    val updatedNode = nodeManager.readNode(node.id)
+    checkNotNull(updatedNode)
+    return updatedNode
 }
